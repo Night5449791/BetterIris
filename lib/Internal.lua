@@ -63,21 +63,45 @@ return function(Iris: Types.Iris): Types.Internal
     -- Error
     Internal._fullErrorTracebacks = game:GetService("RunService"):IsStudio()
 
+    -- Runs one connected function on its own coroutine. A callback that yields (an
+    -- executor HTTP call, task.wait, ...) would otherwise suspend the whole cycle
+    -- halfway through a frame and leave its widgets open in the stack for the next one.
+    local function runConnectedFunction(callback: () -> ())
+        local thread = coroutine.create(callback)
+        local ok, error_ = coroutine.resume(thread)
+
+        if coroutine.status(thread) ~= "dead" then
+            -- Close the yielded thread so it cannot resume later on top of another
+            -- frame, and drop whatever it left on the widget stack.
+            pcall(coroutine.close, thread)
+            Internal._stackIndex = 1
+
+            for index = #Internal._pushedIds, 1, -1 do
+                Internal._pushedIds[index] = nil
+            end
+
+            return false, "Connected functions should not yield."
+        end
+
+        return ok, error_
+    end
+
     --[=[
         @within Internal
         @prop _cycleCoroutine thread
 
-        The thread which handles all connected functions. Each connection is within a pcall statement which prevents
-        Iris from crashing and instead stopping at the error.
+        The thread which handles all connected functions. Each connection runs on its own
+        coroutine inside this one, so an error or a yield in one callback cannot leave the
+        widget stack half open for the next frame.
     ]=]
     Internal._cycleCoroutine = coroutine.create(function()
         while Internal._started do
             for _, callback in Internal._connectedFunctions do
                 debug.profilebegin("Iris/Connection")
-                local status, _error: string = pcall(callback)
+                local status, _error = runConnectedFunction(callback)
                 debug.profileend()
                 if not status then
-                    -- any error reserts the _stackIndex for the next frame and yields the error.
+                    -- any error resets the _stackIndex for the next frame and yields the error.
                     Internal._stackIndex = 1
                     coroutine.yield(false, _error)
                 end
