@@ -6,7 +6,14 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
             return
         end
         local PopupScreenGui = Iris._rootInstance:FindFirstChild("PopupScreenGui")
-        local TooltipContainer: Frame = PopupScreenGui.TooltipContainer
+        if PopupScreenGui == nil then
+            return
+        end
+
+        local TooltipContainer: Frame? = PopupScreenGui:FindFirstChild("TooltipContainer")
+        if TooltipContainer == nil then
+            return
+        end
         local mouseLocation = widgets.getMouseLocation()
         local newPosition = widgets.findBestWindowPosForPopup(mouseLocation, TooltipContainer.AbsoluteSize, Iris._config.DisplaySafeAreaPadding, PopupScreenGui.AbsoluteSize)
         TooltipContainer.Position = UDim2.fromOffset(newPosition.X, newPosition.Y)
