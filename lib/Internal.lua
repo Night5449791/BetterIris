@@ -103,6 +103,11 @@ return function(Iris: Types.Iris): Types.Internal
                 if not status then
                     -- any error resets the _stackIndex for the next frame and yields the error.
                     Internal._stackIndex = 1
+
+                    for index = #Internal._pushedIds, 1, -1 do
+                        Internal._pushedIds[index] = nil
+                    end
+
                     coroutine.yield(false, _error)
                 end
             end
