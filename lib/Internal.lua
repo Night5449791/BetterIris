@@ -50,9 +50,11 @@ return function(Iris: Types.Iris): Types.Internal
     Internal._pushedIds = {}
     Internal._newID = false
     Internal._nextWidgetId = nil
+    Internal._functionIds = setmetatable({}, { __mode = "k" })
+    Internal._nextFunctionId = 0
 
     -- State
-    Internal._states = {} -- Iris.States
+    Internal._states = setmetatable({}, { __mode = "v" }) -- Iris.States
 
     -- Callback
     Internal._postCycleCallbacks = {}
@@ -67,7 +69,12 @@ return function(Iris: Types.Iris): Types.Internal
     -- executor HTTP call, task.wait, ...) would otherwise suspend the whole cycle
     -- halfway through a frame and leave its widgets open in the stack for the next one.
     local function runConnectedFunction(callback: () -> ())
-        local thread = coroutine.create(callback)
+        local thread = coroutine.create(function()
+            local ok, error_ = xpcall(callback, debug.traceback)
+            if not ok then
+                error(error_, 0)
+            end
+        end)
         local ok, error_ = coroutine.resume(thread)
 
         if coroutine.status(thread) ~= "dead" then
@@ -97,9 +104,14 @@ return function(Iris: Types.Iris): Types.Internal
     Internal._cycleCoroutine = coroutine.create(function()
         while Internal._started do
             for _, callback in Internal._connectedFunctions do
-                debug.profilebegin("Iris/Connection")
+                local profileBegin, profileEnd = debug.profilebegin, debug.profileend
+                if profileBegin then
+                    profileBegin("Iris/Connection")
+                end
                 local status, _error = runConnectedFunction(callback)
-                debug.profileend()
+                if profileEnd then
+                    profileEnd()
+                end
                 if not status then
                     -- any error resets the _stackIndex for the next frame and yields the error.
                     Internal._stackIndex = 1
@@ -833,11 +845,29 @@ return function(Iris: Types.Iris): Types.Internal
 
         local i = 1 + (levelsToIgnore or 1)
         local ID = ""
-        local levelInfo = debug.info(i, "l")
-        while levelInfo ~= -1 and levelInfo ~= nil do
-            ID ..= "+" .. levelInfo
+        for _ = 1, 32 do
+            -- Line info is optional: some executors run scripts compiled without it.
+            -- The function token keeps the ID tied to this execution of the script
+            -- even when every line is 0, so stale states and widgets from a previous
+            -- run are not reused.
+            local line = debug.info(i, "l")
+            local fn = debug.info(i, "f")
+            if line == nil and fn == nil then
+                break
+            end
+
+            local token = 0
+            if typeof(fn) == "function" then
+                token = Internal._functionIds[fn] or 0
+                if token == 0 then
+                    Internal._nextFunctionId += 1
+                    token = Internal._nextFunctionId
+                    Internal._functionIds[fn] = token
+                end
+            end
+
+            ID ..= "+" .. tostring(line or 0) .. "@" .. token
             i += 1
-            levelInfo = debug.info(i, "l")
         end
 
         local discriminator = Internal._usedIDs[ID]
